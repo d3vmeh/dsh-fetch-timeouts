@@ -7,6 +7,8 @@ function fakeCtx() {
   const disposers = []
   const ctx = {
     effect: (setup, label) => { disposers.push(setup()) },
+    on: vi.fn(() => () => {}),
+    get: vi.fn(() => undefined),
     logger: { info: vi.fn(), exporter: vi.fn() },
   }
   return { ctx, dispose: () => { for (const d of disposers.splice(0)) d() } }
@@ -17,7 +19,7 @@ afterEach(() => { setGlobalDispatcher(original) })
 
 describe('Config', () => {
   it('defaults both timeouts to 30 minutes and accepts 0', () => {
-    expect(Config({})).toEqual({ headersTimeoutMs: 1800000, bodyTimeoutMs: 1800000 })
+    expect(Config({})).toEqual({ headersTimeoutMs: 1800000, bodyTimeoutMs: 1800000, warnIdleTimeout: true })
     expect(Config({ headersTimeoutMs: 0 }).headersTimeoutMs).toBe(0)
   })
   it('rejects negative and fractional values', () => {
