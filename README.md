@@ -15,7 +15,7 @@ Tested on dsh 0.1.1, 0.2.2 and 0.3.0.
 
 ## Install
 
-On dsh 0.3, open the Plugins page and install `dsh-fetch-timeouts` by name. Or from a terminal:
+In the desktop app, or on dsh 0.3, open the Plugins page and install `dsh-fetch-timeouts` by name. Or from a terminal:
 
 ```
 dsh plugin --profile web add dsh-fetch-timeouts
@@ -27,7 +27,9 @@ Use the profile you run (`web` for `dsh web`, `headless` for scripts). Restart d
 fetch-timeouts: headers 1800000 ms, body 1800000 ms (process-wide)
 ```
 
-The defaults raise both timeouts to 30 minutes. To change them, add a row to `~/.dsh/profiles/<profile>/cordis.patch.yml`:
+The desktop app has no terminal. There you can see these lines with `/logs` if you also install [dsh-logbook](https://github.com/d3vmeh/dsh-logbook).
+
+The defaults raise both timeouts to 30 minutes. To change them, add a row to `~/.dsh/profiles/<profile>/cordis.patch.yml` (the profile is `desktop` for the desktop app). A new file ends with a line that is only `[]`. Replace that line, because dsh won't start if there is anything after it.
 
 ```yaml
 - id: fetch-timeouts
