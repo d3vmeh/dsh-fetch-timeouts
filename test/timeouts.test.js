@@ -161,15 +161,71 @@ describe('apply', () => {
     dispose()
   })
 
-  it('prints only its own log lines through the exporter', () => {
-    const { ctx } = fakeCtx()
-    apply(ctx, {})
+  it('prints only its own log lines, on stderr and never on stdout', () => {
+    const { ctx, dispose } = fakeCtx(); apply(ctx, {})
     const [exporter] = ctx.logger.exporter.mock.calls[0]
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation((_line, done) => { done?.(); return true })
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     try {
       exporter.export({ args: ['fetch-timeouts: x'] })
-      exporter.export({ args: ['other: y'] })
-      expect(log.mock.calls).toEqual([['fetch-timeouts: x']])
-    } finally { log.mockRestore() }
+      exporter.export({ args: ['other-plugin: hello'] })
+      exporter.export({ args: [new Error('not a string')] })
+      expect(err.mock.calls.map(([line]) => line)).toEqual(['fetch-timeouts: x\n'])
+      expect(out).not.toHaveBeenCalled()
+      expect(log).not.toHaveBeenCalled()
+    } finally { err.mockRestore(); out.mockRestore(); log.mockRestore(); dispose() }
+  })
+
+  it('survives a closed stderr pipe, and listens for its error only while a line of its own is on its way', async () => {
+    await new Promise((resolve) => setImmediate(resolve))   // lines of earlier tests have settled
+    const before = process.stderr.listenerCount('error')
+    const { ctx, dispose } = fakeCtx(); apply(ctx, {})
+    const [exporter] = ctx.logger.exporter.mock.calls[0]
+    const callbacks = []
+    const finish = (error) => callbacks.shift()(error)
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation((_line, done) => { callbacks.push(done); return true })
+    try {
+      exporter.export({ args: ['fetch-timeouts: x'] })
+      exporter.export({ args: ['fetch-timeouts: x'] })
+      expect(process.stderr.listenerCount('error')).toBe(before + 1)
+      finish(new Error('write EPIPE'))
+      // Node emits the error one tick after it has called back, so the listener has to outlive the callback.
+      await new Promise((resolve) => process.nextTick(resolve))
+      expect(process.stderr.listenerCount('error')).toBe(before + 1)
+      expect(() => process.stderr.emit('error', new Error('write EPIPE'))).not.toThrow()
+      // The second line is still on its way, so the listener stays after the first one is done.
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(process.stderr.listenerCount('error')).toBe(before + 1)
+      const last = callbacks.shift()
+      last(new Error('write EPIPE')); last(new Error('write EPIPE'))   // a wrapper around stderr may call back twice
+      await new Promise((resolve) => setImmediate(resolve))
+      // dsh's own stderr writes fail as they do without the plugin.
+      expect(process.stderr.listenerCount('error')).toBe(before)
+      exporter.export({ args: ['fetch-timeouts: x'] })   // and the next line of the plugin is covered again
+      expect(process.stderr.listenerCount('error')).toBe(before + 1)
+      callbacks.shift()(null)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(process.stderr.listenerCount('error')).toBe(before)
+      err.mockImplementation(() => { throw new Error('closed') })
+      expect(() => exporter.export({ args: ['fetch-timeouts: x'] })).not.toThrow()
+      expect(process.stderr.listenerCount('error')).toBe(before)
+    } finally { err.mockRestore(); dispose() }
+  })
+  it('still listens one tick after the write of a single line has called back, which is when Node reports the error', async () => {
+    await new Promise((resolve) => setImmediate(resolve))
+    const before = process.stderr.listenerCount('error')
+    const { ctx, dispose } = fakeCtx(); apply(ctx, {})
+    const [exporter] = ctx.logger.exporter.mock.calls[0]
+    let done
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation((_line, callback) => { done = callback; return true })
+    try {
+      exporter.export({ args: ['fetch-timeouts: x'] })
+      done(new Error('write EPIPE'))
+      await new Promise((resolve) => process.nextTick(resolve))
+      expect(process.stderr.listenerCount('error')).toBe(before + 1)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(process.stderr.listenerCount('error')).toBe(before)
+    } finally { err.mockRestore(); dispose() }
   })
 })

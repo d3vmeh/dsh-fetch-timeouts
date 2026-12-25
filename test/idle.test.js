@@ -225,6 +225,26 @@ describe('apply: idle limit warnings', () => {
     expect(w.lines().filter((l) => l.includes('provider row that declares this route'))).toHaveLength(1)
     w.dispose()
   })
+  it('knows a route that was added on the Models page after dsh started', async () => {
+    const descriptors = piAi({ pin: { streamIdleTimeoutMs: 1800000 } })
+    const w = wiredCtx({ descriptors })
+    apply(w.ctx, {})
+    await w.settle()
+    descriptors[1].value.providers.lmstudio = {}
+    await drain(w.listeners['llm/stream']({ provider: 'lmstudio' }, () => chunks(idleFinish(300000))))
+    const told = w.lines().filter((l) => l.includes('route "lmstudio" just hit'))
+    expect(told).toHaveLength(1)
+    expect(told[0]).toContain('lmstudio:\n            streamIdleTimeoutMs: 1800000')
+    expect(told[0]).not.toContain('provider row that declares this route')
+    w.dispose()
+  })
+  it('says that the row can also be in the patch file for all profiles', async () => {
+    const w = wiredCtx({ descriptors: routes })
+    apply(w.ctx, {})
+    await w.settle()
+    expect(w.lines().find((l) => l.includes('route "pin" still uses'))).toContain('~/.dsh/cordis.patch.yml')
+    w.dispose()
+  })
   it('survives a loader whose await throws synchronously', () => {
     const w = wiredCtx({ descriptors: routes })
     w.ctx[Symbol.for('cordis.root')].loader.await = () => { throw new Error('sync') }

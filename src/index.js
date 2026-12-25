@@ -66,7 +66,7 @@ export function idleAdvice(route, suggested, firedMs, legacy = false) {
         `          streamIdleTimeoutMs: ${suggested}`,
       ]
     : [
-        `  To fix it, open ~/.dsh/profiles/<profile>/cordis.patch.yml and add one line under this route in your existing "- id: llm-pi-ai" row. Do not add a second llm-pi-ai row: it would replace the first one.`,
+        `  To fix it, open ~/.dsh/profiles/<profile>/cordis.patch.yml and add one line under this route in your existing "- id: llm-pi-ai" row. If that row is in ~/.dsh/cordis.patch.yml, the file for all profiles, change it there. Do not add a second llm-pi-ai row: it would replace the first one.`,
         '    - id: llm-pi-ai',
         '      config:',
         '        providers:',
@@ -113,6 +113,19 @@ export function createIdleWatch({ advise, report }) {
   }
 }
 
+// stdout carries dsh's answer in headless mode and its protocol with --json, ACP and the SDK, so lines go to stderr.
+// A write to a closed stderr pipe (a tee that died) comes back as an 'error' event, which ends dsh when nobody listens.
+// Listen only while a line of ours is on its way, so dsh's own writes behave as they do without this plugin.
+const swallow = () => {}
+let writing = 0
+const written = () => { if (--writing === 0) process.stderr.off('error', swallow) }
+function print(line) {
+  if (writing++ === 0) process.stderr.on('error', swallow)
+  // Node reports a failed write to the callback first and emits the error on the next tick, before any setImmediate.
+  let once = () => { once = () => {}; setImmediate(written) }
+  try { process.stderr.write(`${line}\n`, () => once()) } catch { once = () => {}; written() }
+}
+
 export function apply(ctx, config = {}) {
   const headersTimeout = config?.headersTimeoutMs ?? DEFAULT_MS
   const bodyTimeout = config?.bodyTimeoutMs ?? DEFAULT_MS
@@ -121,7 +134,7 @@ export function apply(ctx, config = {}) {
   ctx.logger.exporter({
     export: (message) => {
       const line = message.args[0]
-      if (typeof line === 'string' && line.startsWith('fetch-timeouts:')) console.log(line)
+      if (typeof line === 'string' && line.startsWith('fetch-timeouts:')) print(line)
     },
   })
 
@@ -172,6 +185,13 @@ export function apply(ctx, config = {}) {
     }).catch(() => {})
   }
 
-  const advise = (route, firedMs) => firedAdvice(route, firedMs, { suggested, legacy, dictRoutes })
+  const advise = (route, firedMs) => {
+    // Read again: dsh applies a route that was added on the Models page without a restart.
+    try {
+      const routes = piAiRoutes(ctx.get('settings')?.describe?.())
+      if (routes !== undefined) dictRoutes = new Set(Object.keys(routes))
+    } catch { /* keep what was read at startup */ }
+    return firedAdvice(route, firedMs, { suggested, legacy, dictRoutes })
+  }
   ctx.effect(() => ctx.on('llm/stream', createIdleWatch({ advise, report })), 'fetch-timeouts: idle limit watch')
 }
