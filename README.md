@@ -2,8 +2,6 @@
 
 Raises Node's HTTP timeouts for the whole [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) process, so a slow local model is not cut off after 5 minutes of silence. It also tells you which routes still have dsh's own 5-minute stream idle limit, which no plugin can raise, and the line to add for each one.
 
-Tested on dsh 0.1.1, 0.2.2 and 0.3.0.
-
 ## Which error do you have?
 
 | You see | What fired | Fix |
@@ -49,7 +47,7 @@ Servers that stay silent that long include Ollama and LM Studio while a model th
 
 dsh's llm-pi-ai adapter has its own watchdog, `streamIdleTimeoutMs`, 300000 ms by default. It restarts only when the model sends actual output. Keepalive pings do not count, so a long prompt read or a long compaction can trip it even on llama.cpp. The error is `pi-ai stream idle timeout after 300000ms`.
 
-A plugin cannot change this value while dsh runs, and this one never edits your files. It prints messages in the terminal where dsh runs:
+A plugin cannot change this value while dsh runs, and this one never edits your files. It prints messages in the terminal where dsh runs (on stderr):
 
 - Once dsh has started, one message for each llm-pi-ai route still at the default, with the line to add. This happens when `bodyTimeoutMs` is above 5 minutes, which it is by default.
 - If a route hits the limit anyway, a message right then, once per route until dsh restarts. This works for normal turns and for compaction. If the route's limit was already raised, the message only says it fired.
@@ -78,9 +76,9 @@ To turn the messages off, set `warnIdleTimeout: false` on `fetch-timeouts`.
 
 ## What you should know
 
-- It is process-wide. Every `fetch` that uses Node's global dispatcher (model calls, web search, HTTP MCP servers, cloud providers) gets the same longer limits. `web_fetch` is not affected because it builds its own per-request agent. A dead connection therefore takes up to the configured time to be noticed, and once you have raised `streamIdleTimeoutMs` as well, nothing else stops a model server that hangs. Reasonable on a single-user machine; think twice on a shared host.
+- It is process-wide. Every `fetch` that uses Node's global dispatcher (model calls, HTTP MCP servers, cloud providers) gets the same longer limits. The web tools, `web_fetch` and `web_search`, keep their own limit of 30 seconds. A dead connection therefore takes up to the configured time to be noticed, and once you have raised `streamIdleTimeoutMs` as well, nothing else stops a model server that hangs. Reasonable on a single-user machine; think twice on a shared host.
 - It works by wrapping Node's global fetch dispatcher so every request gets your timeouts. Whatever dispatcher was installed before keeps doing the routing, so the proxy that dsh 0.2 and later set up from `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` keeps working. If `NODE_USE_ENV_PROXY` is set, the plugin uses undici's proxy-aware agent instead, as it did in 0.1.0. On dsh 0.2 and later you do not need that variable, and setting it swaps dsh's proxy rules for undici's, which differ slightly (for example on loopback addresses other than 127.0.0.1).
-- Tested on Node 22 and 24 with undici 8 (undici 8 requires Node 22.19 or newer). Confirmed by a user on Windows with Ollama on a 20 minute file write (discussion #4518).
+- It needs Node 22.19 or newer, because that is what undici 8 requires. A user confirmed it on Windows with Ollama on a 20 minute file write (discussion #4518).
 - Loading the plugin's `undici` dependency already swaps Node's default dispatcher for undici's own (same 300 second defaults); the plugin then applies your timeouts. undici only installs its default when no global dispatcher exists yet, so another plugin loading undici later cannot replace the plugin's wrapper. Unloading the plugin puts back the dispatcher it wrapped.
 - The stream idle messages only read dsh's settings. They never write to them.
 
